@@ -672,6 +672,11 @@ class E3v3seDisplay:
         
     def _reset_screen(self, eventtime):
         self.log("Reset")
+        # the panel keeps its brightness across a Klipper restart: a restart while dimmed
+        # left it dim, because the new instance starts with is_dimmed = False
+        self.lcd.set_backlight_brightness(40)
+        self.is_dimmed = False
+        self.time_since_movement = 0
         self.reactor.register_timer(
             self._screen_init, self.reactor.monotonic() + 2.)
         return self.reactor.NEVER
