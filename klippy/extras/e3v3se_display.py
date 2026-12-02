@@ -601,6 +601,8 @@ class E3v3seDisplay:
             self._handle_serial_bridge_response)
 
         self.lcd = TJC3224_LCD(self.serial_bridge)
+        if hasattr(self.lcd, "attach_reactor"):
+            self.lcd.attach_reactor(self.printer.get_reactor())
         self.checkkey = self.MainMenu
         self.pd = PrinterData(config)
 
@@ -2491,19 +2493,46 @@ class E3v3seDisplay:
 
     # --------------------------------------------------------------#
 
-    def Draw_Status_Area(self, with_update=True):
-        #  Clear the bottom area of the screen
-        self.lcd.draw_rectangle(
-            1,
-            self.color_background_black,
-            0,
-            self.STATUS_Y,
-            self.lcd.screen_width,
-            self.lcd.screen_height - 1,
-        )
+    def Draw_Status_Area(self, with_update=True, partial=False):
+        """Status bar. Full requests become in-place updates while the bar is intact (no wipe,
+        no flash on menu changes); partial requests become full ones once something else has
+        painted over the bar (the LCD layer tracks that)."""
+        lcd = self.lcd
+        lcd.status_zone_top = self.STATUS_Y + 1
+        intact = getattr(lcd, "status_valid", False)
+        if hasattr(lcd, "status_valid"):
+            partial = intact
+        lcd._status_drawing = True
+        try:
+            self._Draw_Status_Area(partial=partial)
+        finally:
+            lcd._status_drawing = False
+            if hasattr(lcd, "status_valid"):
+                lcd.status_valid = True
+
+    def _Draw_Status_Area(self, with_update=True, partial=False):
+        # partial=True (1 s tick): only numbers are re-sent, drawn opaque over themselves;
+        # the LCD layer drops numbers that did not change. No clearing -> no flashing.
+        heat = (self.pd.nozzleIsHeating(), self.pd.bedIsHeating())
+        if partial and getattr(self, "_status_heat", None) == heat:
+            static = False
+        else:
+            static = True
+        self._status_heat = heat
+        if not partial:
+          self.lcd.draw_rectangle(
+              1,
+              self.color_background_black,
+              0,
+              self.STATUS_Y,
+              self.lcd.screen_width,
+              self.lcd.screen_height - 1,
+          )
 
         # nozzle temp area
-        if self.pd.nozzleIsHeating():
+        if not static:
+            pass
+        elif self.pd.nozzleIsHeating():
             self.lcd.draw_icon(True, self.GIF_ICON, self.icon_nozzle_heating_0, 6, 262)
         else:
             self.lcd.draw_icon(True, self.ICON, self.icon_hotend_temp, 6, 262)
@@ -2520,17 +2549,8 @@ class E3v3seDisplay:
             268,
             self.pd.thermalManager["temp_hotend"][0]["celsius"],
         )
-        self.lcd.draw_string(
-            False,
-            self.lcd.font_8x8,
-            self.color_white,
-            self.color_background_black,
-            26 + 3 * self.STAT_CHR_W + 4,
-            268,
-            "/",
-        )
         self.lcd.draw_int_value(
-            False,
+            True,
             True,
             0,
             self.lcd.font_8x8,
@@ -2541,9 +2561,20 @@ class E3v3seDisplay:
             268,
             self.pd.thermalManager["temp_hotend"][0]["target"],
         )
+        if static or getattr(self.lcd, "last_sent", True): self.lcd.draw_string(
+            False,
+            self.lcd.font_8x8,
+            self.color_white,
+            self.color_background_black,
+            26 + 3 * self.STAT_CHR_W + 4,
+            268,
+            "/",
+        )
 
         # bed temp area
-        if self.pd.bedIsHeating():
+        if not static:
+            pass
+        elif self.pd.bedIsHeating():
             self.lcd.draw_icon(True, self.GIF_ICON, self.icon_bed_heating_0, 6, 294)
         else:
             self.lcd.draw_icon(True, self.ICON, self.icon_bedtemp, 6, 294)
@@ -2560,17 +2591,8 @@ class E3v3seDisplay:
             300,
             self.pd.thermalManager["temp_bed"]["celsius"],
         )
-        self.lcd.draw_string(
-            False,
-            self.lcd.font_8x8,
-            self.color_white,
-            self.color_background_black,
-            26 + 3 * self.STAT_CHR_W + 4,
-            300,
-            "/",
-        )
         self.lcd.draw_int_value(
-            False,
+            True,
             True,
             0,
             self.lcd.font_8x8,
@@ -2581,9 +2603,18 @@ class E3v3seDisplay:
             300,
             self.pd.thermalManager["temp_bed"]["target"],
         )
+        if static or getattr(self.lcd, "last_sent", True): self.lcd.draw_string(
+            False,
+            self.lcd.font_8x8,
+            self.color_white,
+            self.color_background_black,
+            26 + 3 * self.STAT_CHR_W + 4,
+            300,
+            "/",
+        )
 
         # speed area
-        self.lcd.draw_icon(True, self.ICON, self.icon_speed, 99, 262)
+        if static: self.lcd.draw_icon(True, self.ICON, self.icon_speed, 99, 262)
         self.lcd.draw_int_value(
             True,
             True,
@@ -2596,7 +2627,7 @@ class E3v3seDisplay:
             268,
             self.pd.feedrate_percentage,
         )
-        self.lcd.draw_string(
+        if static: self.lcd.draw_string(
             False,
             self.lcd.font_8x8,
             self.color_white,
@@ -2607,7 +2638,7 @@ class E3v3seDisplay:
         )
 
         # extrude area
-        self.lcd.draw_icon(True, self.ICON, self.icon_MaxSpeedE, 99, 294)
+        if static: self.lcd.draw_icon(True, self.ICON, self.icon_MaxSpeedE, 99, 294)
         self.lcd.draw_int_value(
             True,
             True,
@@ -2620,7 +2651,7 @@ class E3v3seDisplay:
             300,
             self.pd.extrusion_multiplier,
         )
-        self.lcd.draw_string(
+        if static: self.lcd.draw_string(
             False,
             self.lcd.font_8x8,
             self.color_white,
@@ -2631,7 +2662,7 @@ class E3v3seDisplay:
         )
 
         # fan speed area
-        self.lcd.draw_icon(True, self.ICON, self.icon_FanSpeed, 165, 262)
+        if static: self.lcd.draw_icon(True, self.ICON, self.icon_FanSpeed, 165, 262)
         self.lcd.draw_int_value(
             True,
             True,
@@ -2644,7 +2675,7 @@ class E3v3seDisplay:
             268,
             self.pd.fan_speed,
         )
-        self.lcd.draw_string(
+        if static: self.lcd.draw_string(
             False,
             self.lcd.font_8x8,
             self.color_white,
@@ -2655,7 +2686,7 @@ class E3v3seDisplay:
         )
 
         # Z offset area
-        self.lcd.draw_icon(True, self.ICON, self.icon_z_offset, 165, 294)
+        if static: self.lcd.draw_icon(True, self.ICON, self.icon_z_offset, 165, 294)
         self.lcd.draw_signed_float(
             True,
             self.lcd.font_8x8,
@@ -2668,8 +2699,6 @@ class E3v3seDisplay:
             self.pd.BABY_Z_VAR * 1000,
         )
 
-        if with_update:
-            time.sleep(0.005)
 
     def Draw_Title(self, title):
         self.lcd.draw_string(
@@ -2705,13 +2734,20 @@ class E3v3seDisplay:
             self.MBASE(line + 1) - 20,
         )
 
+    def _menu_icon(self, lib, icon, x, y):
+        # menu-row icons end above the row separator (MBASE + 17): tell the damage tracker,
+        # so the bottom row never counts as painting over the status bar
+        self.lcd.icon_damage_h = 31
+        try:
+            self.lcd.draw_icon(True, lib, icon, x, y)
+        finally:
+            self.lcd.icon_damage_h = 35
+
     def Draw_Menu_Icon(self, line, icon):
-        self.lcd.draw_icon(True, self.ICON, icon, 20, self.MBASE(line) - 14)
+        self._menu_icon(self.ICON, icon, 20, self.MBASE(line) - 14)
 
     def Draw_Menu_Text_Icon(self, line, text_icon):
-        self.lcd.draw_icon(
-            True, self.selected_language, text_icon, self.LBLX, self.MBASE(line) - 16
-        )
+        self._menu_icon(self.selected_language, text_icon, self.LBLX, self.MBASE(line) - 16)
 
     def Draw_Menu_Line(self, line, icon=False, label=False):
         if label:
@@ -4117,6 +4153,13 @@ class E3v3seDisplay:
             self.lcd.screen_width - 1,
             self.STATUS_Y,
         )
+        # the panel does not fill the vacated band: blank it in the same burst so the old row
+        # never shows twice while the new item is drawn
+        if dir == self.scroll_down:
+            y0, y1 = self.HEADER_HEIGHT, self.HEADER_HEIGHT + self.MLINE - 1
+        else:
+            y0, y1 = self.STATUS_Y - self.MLINE + 1, self.STATUS_Y
+        self.lcd.draw_rectangle(1, self.color_background_black, 12, y0, self.lcd.screen_width - 1, y1)
         if dir == self.scroll_down:
             self.Move_Highlight(-1, 0)
         elif dir == self.scroll_up:
@@ -4365,6 +4408,7 @@ class E3v3seDisplay:
     # --------------------------------------------------------------#
 
     def EachMomentUpdate(self, eventtime):
+        self.lcd.busy = self.pd.status in ("printing", "paused")   # link shared with motion
         # variable update
         update = self.pd.update_variable()
         if self.last_status != self.pd.status:
@@ -4425,8 +4469,15 @@ class E3v3seDisplay:
 
         # If not in the following, draw the status area
         status_area_blocklist = [self.MainMenu, self.MessagePopup, self.Misc, self.ManualProbeProcess, self.IconFinder]
+        # every 60 s forget what the LCD layer thinks is on screen, so a frame lost on the
+        # MCU link can never leave a stale number (identical opaque redraw = no flicker)
+        self._refresh_ticks = getattr(self, "_refresh_ticks", 0) + 1
+        if self._refresh_ticks >= 60 and hasattr(self.lcd, "invalidate"):
+            self._refresh_ticks = 0
+            self.lcd.invalidate()
+            update = True
         if update and self.checkkey not in status_area_blocklist:
-            self.Draw_Status_Area(update)
+            self.Draw_Status_Area(update, partial=True)
 
         # Check for errors and/or incoming messages
         if self.display_status is not None and self.display_status.message and len(self.display_status.message) > 0 and self.last_display_status != self.display_status.message:
