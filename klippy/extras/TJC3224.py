@@ -1,3 +1,4 @@
+import logging
 import time
 import math
 
@@ -64,6 +65,18 @@ class TJC3224_LCD:
             serial : Serial object to send messages.
         """
         self.serial = serial
+        # per-instance frame (upstream #152: the class-level list grew on every klippy restart)
+        self.data_frame = self.data_frame_head
+        # paced transmit queue: the MCU serial_bridge TX buffer is 192 bytes and silently drops
+        # what does not fit, while the UART drains ~11.5 bytes/ms at 115200. We send at most
+        # TX_BUDGET bytes every TX_PERIOD seconds from a reactor timer (never sleeping in klippy).
+        self.reactor = None
+        self._txq = bytearray()
+        self._tx_timer = None
+        self._tx_next_ok = 0.0
+        # last opaque text/number drawn at each (cmd, x, y): identical redraws are skipped
+        self._drawn = {}
+        self.last_sent = True
     
     def init_display(self):
         print("Sending handshake... ")
@@ -116,6 +129,139 @@ class TJC3224_LCD:
         """
         self.data_frame += string.encode("utf-8")
 
+    # bytes per TX_PERIOD: the board's serial-bridge buffer is 192 bytes and silently drops what
+    # does not fit; measured on the panel, 40-56 are clean and 80 corrupts frames
+    TX_BUDGET = 48
+    # while printing the bridge shares the host USB link with motion commands: send less
+    TX_BUDGET_BUSY = 40
+    busy = False
+    last_sent = True
+    TX_PERIOD = 0.010
+    TX_CHUNK = 48
+
+    def attach_reactor(self, reactor):
+        self.reactor = reactor
+        self._tx_timer = reactor.register_timer(self._tx_flush)
+
+    def _raw_write(self, data):
+        for i in range(0, len(data), self.TX_CHUNK):
+            self.serial.write(bytes(data[i:i + self.TX_CHUNK]))
+
+    def _tx_flush(self, eventtime):
+        if not self._txq:
+            return self.reactor.NEVER
+        if eventtime < self._tx_next_ok:
+            return self._tx_next_ok
+        self._tx_next_ok = eventtime + self.TX_PERIOD
+        budget = self.TX_BUDGET_BUSY if self.busy else self.TX_BUDGET
+        n = min(len(self._txq), budget)
+        out = self._txq[:n]
+        del self._txq[:n]
+        try:
+            self._raw_write(out)
+        except Exception:
+            if not getattr(self, "_tx_error_logged", False):
+                self._tx_error_logged = True
+                logging.exception("TJC3224: display write failed, dropping %d queued bytes", len(self._txq))
+            self._txq = bytearray()
+            self.invalidate()
+            self.status_valid = False
+            return self.reactor.NEVER
+        return eventtime + self.TX_PERIOD if self._txq else self.reactor.NEVER
+
+    @staticmethod
+    def _w(f, i):
+        return (f[i] << 8) | f[i + 1]
+
+    # glyph cell (w, h) per font size code, used for on-screen bounding boxes
+    FONT_CELL = {0: (8, 8), 1: (6, 12), 2: (8, 16), 3: (12, 24), 4: (16, 32),
+                 5: (20, 40), 6: (24, 48), 7: (28, 56), 8: (32, 64)}
+    # status bar zone (set by the display); any foreign draw touching it marks it damaged
+    status_zone_top = None
+    status_valid = False
+    _status_drawing = False
+
+    def _bbox(self, f):
+        """Screen box a frame paints, (x0, y0, x1, y1) inclusive, or None if it paints nothing."""
+        cmd = f[1] if len(f) > 1 else None
+        W, H = self.screen_width - 1, self.screen_height - 1
+        if cmd in (self.cmd_clear_screen, self.cmd_move_screen_area, self.cmd_show_image):
+            return (0, 0, W, H)
+        if cmd in (self.cmd_fill_rectangle, self.cmd_draw_rectangle,
+                   self.cmd_reverse_color_area, self.cmd_draw_line) and len(f) >= 10:
+            xs, ys, xe, ye = (self._w(f, 2 + 2 * k) for k in range(4))
+            return (min(xs, xe), min(ys, ye), max(xs, xe), max(ys, ye))
+        if cmd == self.cmd_draw_text and len(f) >= 17:
+            cw, ch = self.FONT_CELL.get(f[8], (32, 64))
+            x, y = self._w(f, 2), self._w(f, 4)
+            return (x, y, min(W, x + cw * max(1, len(f) - 17) - 1), min(H, y + ch - 1))
+        if cmd == self.cmd_draw_value and len(f) >= 13:
+            cw, ch = self.FONT_CELL.get(f[2] & 0x0F, (32, 64))
+            x, y = self._w(f, 9), self._w(f, 11)
+            ndig = f[7] + (f[8] + 1 if f[8] else 0)
+            return (x, y, min(W, x + cw * ndig - 1), min(H, y + ch - 1))
+        if cmd == self.cmd_draw_icon and len(f) >= 6:
+            x, y = self._w(f, 2), self._w(f, 4)
+            # damage footprint: stock icons outside the main-menu tiles are <= ~100x35
+            # (e.g. preview buttons framed 225..260); cache forgetting uses right/below instead
+            return (x, y, x + 100, y + 35)
+        if cmd in (self.cmd_set_palette, self.cmd_backlight_brightness, self.cmd_handshake):
+            return None
+        return (0, 0, W, H)
+
+    @staticmethod
+    def _overlap(a, b):
+        # a shared edge of 1 px (adjacent cells such as "12" ":" "05") does not count: the layout
+        # repaints both in a fixed order, so the final pixels are the same either way
+        return (min(a[2], b[2]) - max(a[0], b[0]) >= 1 and
+                min(a[3], b[3]) - max(a[1], b[1]) >= 1)
+
+    def _track(self, f):
+        """Bookkeeping for one frame. Returns False if it repeats what is already on screen."""
+        if len(f) < 2:
+            return True
+        cmd = f[1]
+        box = self._bbox(f)
+        if box is None:
+            return True
+        key = None
+        own = box
+        if cmd == self.cmd_draw_text and len(f) > 7 and f[7] & 0x40:
+            key = (cmd, self._w(f, 2), self._w(f, 4))
+        elif cmd == self.cmd_draw_value and len(f) > 12 and f[2] & 0x80:
+            key = (cmd, self._w(f, 9), self._w(f, 11))
+        elif cmd == self.cmd_draw_icon and len(f) > 7 and f[7] & 0x01:
+            key = (cmd, self._w(f, 2), self._w(f, 4))
+            # real icon size unknown: claim a big footprint so anything near it forces a repaint
+            own = (box[0], box[1], min(self.screen_width - 1, box[0] + 109),
+                   min(self.screen_height - 1, box[1] + 124))
+        if key is not None:
+            old = self._drawn.get(key)
+            if old is not None and old[0] == f:
+                return False
+        # this frame will paint: damage the status bar if it is not the status bar drawing itself
+        if (self.status_zone_top is not None and not self._status_drawing
+                and box[3] >= self.status_zone_top):
+            self.status_valid = False
+        # forget cached cells it paints over
+        if cmd in (self.cmd_clear_screen, self.cmd_move_screen_area, self.cmd_show_image):
+            self._drawn.clear()
+        elif cmd == self.cmd_draw_text and key is None:
+            pass   # transparent glyphs only add pixels; an identical opaque repaint would erase them
+        else:
+            fbox = own
+            if cmd == self.cmd_draw_icon:   # unknown icon size: everything right of and below it
+                fbox = (box[0], box[1], self.screen_width - 1, self.screen_height - 1)
+            for k in [k for k, v in self._drawn.items() if k != key and self._overlap(v[1], fbox)]:
+                del self._drawn[k]
+        if key is not None:
+            self._drawn[key] = (f, own)
+        return True
+
+    def invalidate(self):
+        if getattr(self, "_drawn", None):
+            self._drawn.clear()
+
     def send(self):
         """
         Sends the prepared data frame to the display according to the T5L_TA serial protocol.
@@ -123,15 +269,18 @@ class TJC3224_LCD:
         Sends the current contents of the data frame, followed by a predefined
         tail sequence. After sending, the data frame is reset to the head sequence.
         """
-        # Write the current data frame and tail sequence to the serial connection
-        self.serial.write(self.data_frame)
-        self.serial.write(self.data_frame_tail)
-
-        # Reset the data frame to the head sequence for the next transmission
+        frame = bytes(self.data_frame) + bytes(self.data_frame_tail)
         self.data_frame = self.data_frame_head
-
-        # Delay to allow for proper transmission
-        time.sleep(0.001)
+        self.last_sent = self._track(frame)
+        if not self.last_sent:
+            return
+        if self.reactor is None:
+            self._raw_write(frame)
+            return
+        self._txq += frame
+        if len(self._txq) == len(frame):
+            # never sooner than one TX_PERIOD after the previous burst
+            self.reactor.update_timer(self._tx_timer, max(self.reactor.monotonic(), self._tx_next_ok))
 
     def handshake(self):
         """
