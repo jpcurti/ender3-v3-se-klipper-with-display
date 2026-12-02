@@ -15,6 +15,9 @@
 #include "command.h" // DECL_COMMAND
 #include "sched.h" // sched_shutdown
 
+// lets the host pick the display send rate (e3v3se_display reads it)
+DECL_CONSTANT("SERIAL_BRIDGE_RX_BUFF_SIZE", SERIAL_BRIDGE_RX_BUFF_SIZE);
+
 struct serial_bridge {
     struct timer timer;
     uint8_t config;
