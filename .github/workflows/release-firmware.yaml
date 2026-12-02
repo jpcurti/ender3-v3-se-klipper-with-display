@@ -19,7 +19,7 @@ jobs:
       - name: Rename files
         run: |
           tag_name=${TAG_NAME}
-          mv ci_build/output/*.bin ci_build/output/"$(basename ci_build/output/*.bin .bin)_$tag_name.bin"
+          for f in ci_build/output/*.bin; do mv "$f" "${f%.bin}_$tag_name.bin"; done
 
       - name: Release
         uses: softprops/action-gh-release@v2
