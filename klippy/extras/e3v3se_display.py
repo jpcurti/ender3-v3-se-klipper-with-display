@@ -2734,13 +2734,20 @@ class E3v3seDisplay:
             self.MBASE(line + 1) - 20,
         )
 
+    def _menu_icon(self, lib, icon, x, y):
+        # menu-row icons end above the row separator (MBASE + 17): tell the damage tracker,
+        # so the bottom row never counts as painting over the status bar
+        self.lcd.icon_damage_h = 31
+        try:
+            self.lcd.draw_icon(True, lib, icon, x, y)
+        finally:
+            self.lcd.icon_damage_h = 35
+
     def Draw_Menu_Icon(self, line, icon):
-        self.lcd.draw_icon(True, self.ICON, icon, 20, self.MBASE(line) - 14)
+        self._menu_icon(self.ICON, icon, 20, self.MBASE(line) - 14)
 
     def Draw_Menu_Text_Icon(self, line, text_icon):
-        self.lcd.draw_icon(
-            True, self.selected_language, text_icon, self.LBLX, self.MBASE(line) - 16
-        )
+        self._menu_icon(self.selected_language, text_icon, self.LBLX, self.MBASE(line) - 16)
 
     def Draw_Menu_Line(self, line, icon=False, label=False):
         if label:
@@ -4146,6 +4153,13 @@ class E3v3seDisplay:
             self.lcd.screen_width - 1,
             self.STATUS_Y,
         )
+        # the panel does not fill the vacated band: blank it in the same burst so the old row
+        # never shows twice while the new item is drawn
+        if dir == self.scroll_down:
+            y0, y1 = self.HEADER_HEIGHT, self.HEADER_HEIGHT + self.MLINE - 1
+        else:
+            y0, y1 = self.STATUS_Y - self.MLINE + 1, self.STATUS_Y
+        self.lcd.draw_rectangle(1, self.color_background_black, 12, y0, self.lcd.screen_width - 1, y1)
         if dir == self.scroll_down:
             self.Move_Highlight(-1, 0)
         elif dir == self.scroll_up:

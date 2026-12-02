@@ -178,6 +178,7 @@ class TJC3224_LCD:
                  5: (20, 40), 6: (24, 48), 7: (28, 56), 8: (32, 64)}
     # status bar zone (set by the display); any foreign draw touching it marks it damaged
     status_zone_top = None
+    icon_damage_h = 35      # damage height assumed for icons; menu rows set 31 (their row ends there)
     status_valid = False
     _status_drawing = False
 
@@ -185,6 +186,10 @@ class TJC3224_LCD:
         """Screen box a frame paints, (x0, y0, x1, y1) inclusive, or None if it paints nothing."""
         cmd = f[1] if len(f) > 1 else None
         W, H = self.screen_width - 1, self.screen_height - 1
+        if cmd == self.cmd_move_screen_area and len(f) >= 15 and (f[2] & 0x7F) in (2, 3):
+            # scroll modes (2/3) only move pixels inside their region;
+            # mode 0/1 copies from image memory to elsewhere: keep the full-screen box
+            return (self._w(f, 7), self._w(f, 9), min(W, self._w(f, 11)), min(H, self._w(f, 13)))
         if cmd in (self.cmd_clear_screen, self.cmd_move_screen_area, self.cmd_show_image):
             return (0, 0, W, H)
         if cmd in (self.cmd_fill_rectangle, self.cmd_draw_rectangle,
@@ -204,7 +209,7 @@ class TJC3224_LCD:
             x, y = self._w(f, 2), self._w(f, 4)
             # damage footprint: stock icons outside the main-menu tiles are <= ~100x35
             # (e.g. preview buttons framed 225..260); cache forgetting uses right/below instead
-            return (x, y, x + 100, y + 35)
+            return (x, y, x + 100, y + self.icon_damage_h)
         if cmd in (self.cmd_set_palette, self.cmd_backlight_brightness, self.cmd_handshake):
             return None
         return (0, 0, W, H)
