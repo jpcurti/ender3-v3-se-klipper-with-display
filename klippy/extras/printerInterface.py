@@ -358,7 +358,8 @@ class PrinterData:
         self.virtual_sdcard_stats = self.printer.lookup_object(
             "virtual_sdcard").get_status(self.reactor.monotonic())
         if self.virtual_sdcard_stats:
-            if self.virtual_sdcard_stats["is_active"]:
+            # a paused print is not "active" but still has a file and progress
+            if self.virtual_sdcard_stats.get("file_path"):
                 return self.virtual_sdcard_stats["progress"] * 100
         return 0
 
@@ -366,7 +367,8 @@ class PrinterData:
         self.virtual_sdcard_stats = self.printer.lookup_object(
             "virtual_sdcard").get_status(self.reactor.monotonic())
         if self.virtual_sdcard_stats:
-            if self.virtual_sdcard_stats["is_active"]:
+            # a paused print is not "active" but still has a file and progress
+            if self.virtual_sdcard_stats.get("file_path"):
                 return self.job_Info["print_duration"]
         return 0
 
