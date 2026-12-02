@@ -246,7 +246,7 @@ class E3v3seDisplay:
     FeatureNotAvailable = 21
 
     # Last Process ID
-    Last_Prepare = 21
+    Last_Prepare = 41   # was 21 = FeatureNotAvailable: a knob press while homing crashed
     last_status = ""
 
     # Back Process ID
@@ -1080,11 +1080,12 @@ class E3v3seDisplay:
         if encoder_state == self.ENCODER_DIFF_NO:
             return
         if encoder_state == self.ENCODER_DIFF_ENTER:
-            self.checkkey = self.popup_caller
-            if self.popup_caller == self.MainMenu:
-                self.Goto_MainMenu()
-            if self.popup_caller == self.Motion:
+            caller = getattr(self, "popup_caller", None)
+            if caller == self.Motion:
+                self.checkkey = self.Motion
                 self.Draw_Motion_Menu()
+            else:
+                self.Goto_MainMenu()
 
     def HMI_Info(self):
         encoder_state = self.get_encoder_state()
