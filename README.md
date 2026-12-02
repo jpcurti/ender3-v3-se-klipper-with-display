@@ -17,6 +17,16 @@ Copy the `.bin` file from a [release](https://github.com/jpcurti/ender3-v3-se-kl
 > [!IMPORTANT]
 > Remember to rename the file differently to the last flashed binary, otherwise the printer won't recognize it as a new file and won't update.
 
+### Flashing over USB (C13 board)
+
+With a FAT32 microSD card left in the printer, Klipper can write a new firmware to the card over USB; the bootloader installs it at the next power-on:
+
+```sh
+sudo systemctl stop klipper
+~/klipper/scripts/flash-sdcard.sh -f klipper.bin /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 creality-ender3-v3-se-c13
+# switch the printer off and on, then: sudo systemctl start klipper
+```
+
 ### Building from source
 
 Clone the project, navigate to the repository directory and configure your build with `make menuconfig`:
