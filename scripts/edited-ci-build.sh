@@ -41,19 +41,20 @@ finish_test() {
 OUTPUTDIR=${BUILD_DIR}/output
 mkdir -p ${OUTPUTDIR}
 
-TARGET="test/configs/displayv3se.config"
+for TARGET in test/configs/displayv3se.config test/configs/displayv3se-c14.config; do
 
-start_test mcu_compile "$TARGET"
-make clean
-make distclean
-unset CC
-cp ${TARGET} .config
-make olddefconfig
-make V=1
-ls -l out/*.bin
-md5sum out/*.bin
-finish_test mcu_compile "$TARGET"
-cp out/klipper.bin ${OUTPUTDIR}/$(basename ${TARGET} .config).bin
+    start_test mcu_compile "$TARGET"
+    make clean
+    make distclean
+    unset CC
+    cp ${TARGET} .config
+    make olddefconfig
+    make V=1
+    ls -l out/*.bin
+    md5sum out/*.bin
+    finish_test mcu_compile "$TARGET"
+    cp out/klipper.bin ${OUTPUTDIR}/$(basename ${TARGET} .config).bin
+done
 
 ######################################################################
 # Verify klippy host software
