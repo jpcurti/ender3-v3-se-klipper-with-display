@@ -662,7 +662,7 @@ class E3v3seDisplay:
         except Exception as e: 
             self.error("Error registering M117: %s" % e)
 
-    def handle_mcu_error(self):
+    def handle_mcu_error(self, msg=None, details=None):
         self.show_popup(self.printer.get_state_message())
 
     def cmd_M117(self, gcmd):
