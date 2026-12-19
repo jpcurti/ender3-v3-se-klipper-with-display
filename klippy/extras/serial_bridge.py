@@ -7,6 +7,11 @@ import logging, re
 
 QUERY_TIME = 0.2
 
+# Send bridge data at background priority so queued bridge traffic does not
+# take precedence over time-critical commands (eg, trsync_set_timeout
+# during multi-mcu homing)
+BACKGROUND_PRIORITY_CLOCK = 0x7fffffff00000000
+
 class SerialBridge:
     def __init__(self, config):
         self.mcus = {}
@@ -131,7 +136,8 @@ class PrinterSerialBridge:
     def write(self, msg):
         #byte_debug = ' '.join(['0x{:02x}'.format(byte) for byte in msg])
         #self.log("Sending bytes: " + byte_debug)
-        self.serial_bridge_send_cmd.send([self.oid, msg, 4])
+        self.serial_bridge_send_cmd.send([self.oid, msg, 4],
+                                         reqclock=BACKGROUND_PRIORITY_CLOCK)
 
 
     def send_serial(self, msg):
@@ -144,7 +150,8 @@ class PrinterSerialBridge:
         for chunk in chunks:
             byte_debug = ' '.join(['0x{:02x}'.format(byte) for byte in chunk])
             self.log("Sending message: " + byte_debug)
-            self.serial_bridge_send_cmd.send([self.oid, chunk, 4])
+            self.serial_bridge_send_cmd.send(
+                [self.oid, chunk, 4], reqclock=BACKGROUND_PRIORITY_CLOCK)
 
     def build_config(self):
         rest_ticks = self.mcu.seconds_to_clock(QUERY_TIME)
